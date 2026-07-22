@@ -602,6 +602,40 @@ static int ExtractAll(const char* unrar, const char* archive, const char* dest)
     return RunProcess(cmd, true); // Tampilkan output untuk arsip solid (bisa lama)
 }
 
+
+static std::string GetDriveRoot(const std::string& path) {
+    char fullPath[MAX_PATH];
+    if (GetFullPathNameA(path.c_str(), MAX_PATH, fullPath, nullptr) >0) {
+        if (fullPath[1] == ':') {
+            std::string root = "";
+            root += fullPath[0];
+            root += ":\\";
+            return root;
+        }
+    }
+    return "C:\\"; // Fallback default ke C: jika gagal
+        
+}
+
+
+// mendapatkan informasi ruang disk yang tersedia (dalam GB/MB)
+static uint64_t GetFreeDiskSpaceBytes(const std::string& path) {
+    std::string driveRoot = GetDriveRoot(path);   
+    ULARGE_INTEGER freeBytesAvailableToCaller;
+    ULARGE_INTEGER totalNumberOfBytes;
+    ULARGE_INTEGER totalNumberOfFreeBytes;
+
+    if (!GetDiskFreeSpaceExA(driveRoot.c_str(),
+                            &freeBytesAvailableToCaller,
+                            &totalNumberOfBytes,
+                            &totalNumberOfFreeBytes)) {
+        PrintWinError("GetDiskFreeSpaceExA");
+        return 0;
+    }
+    return freeBytesAvailableToCaller.QuadPart;
+}
+
+
 // ============================================================================
 // MAIN
 // ============================================================================
@@ -756,10 +790,26 @@ int main(int argc, char* argv[])
     {
         // ==================== MODE NON-SOLID (PER FILE) ====================
         printf("[STEP 3] Mulai loop ekstrak + hole-punch per file...\n\n");
+        
+        static constexpr uint64_t MIN_FREE_DISK_BYTES = 1024ULL * 1024ULL * 1024ULL; // 1 GB
+
+        std::string targetDrive = GetDriveRoot(dest);
 
         for (size_t i = 0; i < total; i++)
         {
             const auto& e = info.fileEntries[i];
+
+            uint64_t freeBytes = GetFreeDiskSpaceBytes(targetDrive);
+            if (freeBytes < MIN_FREE_DISK_BYTES) {
+                char szFree[64];
+                printf("\n================================================================\n");
+                printf("  [PERINGATAN] Ruang disk tersisa (%s) kurang dari 1.0 GB!\n", 
+                       FmtSize(freeBytes, szFree, sizeof(szFree)));
+                printf("  Proses dihentikan secara aman untuk mencegah disk penuh.\n");
+                printf("================================================================\n\n");
+                break; // Hentikan loop
+            }
+            
 
             printf("[%zu/%zu] %s\n", i + 1, total, e.fileName.c_str());
             printf("  Data range   : [%lld .. %lld) = %s\n",
